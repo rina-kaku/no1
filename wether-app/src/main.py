@@ -45,6 +45,18 @@ WEATHER_CODE_MAP = {
     "426": "400.svg", "427": "400.svg", "450": "400.svg",
 }
 
+# 天気コードから日本語の天気名を表示するための簡易辞書
+WEATHER_TEXT_MAP = {
+    "100": "晴", "101": "晴時々曇", "102": "晴一時雨", "104": "晴一時雪",
+    "110": "晴後時々曇", "112": "晴後一時雨", "115": "晴後一時雪",
+    "200": "曇", "201": "曇時々晴", "202": "曇一時雨", "204": "曇一時雪",
+    "210": "曇後時々晴", "212": "曇後一時雨", "215": "曇後一時雪",
+    "300": "雨", "301": "雨時々晴", "302": "雨時々止む", "303": "雨時々雪",
+    "308": "雨で暴風を伴う", "311": "雨後晴", "313": "雨後曇", "314": "雨後雪",
+    "400": "雪", "401": "雪時々晴", "402": "雪時々止む", "403": "雪時々雨",
+    "406": "風雪強い", "411": "雪後晴", "413": "雪後曇", "414": "雪後雨",
+}
+
 
 def get_local_icon_path(weather_code: str) -> str:
     """天気コードからローカルのSVGアイコンパス（weather/○○.svg）を返す"""
@@ -105,49 +117,42 @@ def main(page: ft.Page):
         try:
             data_json = requests.get(url, timeout=10).json()
 
-            # 短期予報（直近2〜3日分）を抽出
-            short_term = data_json[0]
-            publishing_office = short_term.get("publishingOffice", "")
-            report_datetime = short_term.get("reportDatetime", "")
-            sub_info.value = f"発表: {publishing_office} ({report_datetime[:16].replace('T', ' ')})"
+            # ★ここを data_json[0] から data_json[1]（週間予報）に変更！
+            weekly = data_json[1]
+            publishing_office = weekly.get("publishingOffice", "")
+            report_datetime = weekly.get("reportDatetime", "")
+            sub_info.value = f"週間天気予報 / 発表: {publishing_office} ({report_datetime[:16].replace('T', ' ')})"
 
-            # timeSeries[0]: 天気・天気コード
-            ts_weather = short_term["timeSeries"][0]
+            # timeSeries[0]: 7日分の天気コード・降水確率
+            ts_weather = weekly["timeSeries"][0]
             time_defines = ts_weather["timeDefines"]
             area_weather = ts_weather["areas"][0]
             weather_codes = area_weather.get("weatherCodes", [])
-            weathers = area_weather.get("weathers", [])
+            pops = area_weather.get("pops", [])
 
-            # timeSeries[2]: 気温（存在する場合に日付ごとの最低/最高を取得）
-            temp_by_date = {}
-            if len(short_term["timeSeries"]) > 2:
-                ts_temp = short_term["timeSeries"][2]
-                temp_times = ts_temp.get("timeDefines", [])
-                temps = ts_temp["areas"][0].get("temps", [])
-                for t_str, val in zip(temp_times, temps):
-                    d_key = t_str[:10]
-                    temp_by_date.setdefault(d_key, []).append(val)
+            # timeSeries[1]: 7日分の最低気温・最高気温
+            ts_temp = weekly["timeSeries"][1]
+            area_temp = ts_temp["areas"][0]
+            temps_min = area_temp.get("tempsMin", [])
+            temps_max = area_temp.get("tempsMax", [])
 
-            # 日ごとのカードを生成
+            # 7日分のカードを生成
             for i, time_str in enumerate(time_defines):
                 code = weather_codes[i] if i < len(weather_codes) else "100"
-                weather_text = (
-                    weathers[i].replace(" ", "\n") if i < len(weathers) else ""
-                )
                 icon_src = get_local_icon_path(code)
 
-                # 気温表示の組み立て
-                d_key = time_str[:10]
-                day_temps = temp_by_date.get(d_key, [])
-                if len(day_temps) >= 2:
-                    temp_label = f"最低 {day_temps[0]}℃ / 最高 {day_temps[-1]}℃"
-                elif len(day_temps) == 1:
-                    temp_label = f"気温 {day_temps[0]}℃"
-                else:
-                    temp_label = "気温データなし"
+                # 天気テキストと降水確率
+                w_text = WEATHER_TEXT_MAP.get(str(code), f"天気コード: {code}")
+                pop_val = pops[i] if i < len(pops) and pops[i] != "" else "--"
+                weather_label = f"{w_text}\n降水確率: {pop_val}%"
+
+                # 最低気温・最高気温（初日は空文字 "" のことがあるためチェック）
+                t_min = temps_min[i] if i < len(temps_min) and temps_min[i] != "" else "--"
+                t_max = temps_max[i] if i < len(temps_max) and temps_max[i] != "" else "--"
+                temp_label = f"最低 {t_min}℃ / 最高 {t_max}℃"
 
                 card = ft.Container(
-                    width=210,
+                    width=200,
                     padding=16,
                     border_radius=12,
                     bgcolor=ft.Colors.WHITE,
@@ -174,7 +179,7 @@ def main(page: ft.Page):
                                 fit=ft.BoxFit.CONTAIN,
                             ),
                             ft.Text(
-                                weather_text,
+                                weather_label,
                                 size=13,
                                 text_align=ft.TextAlign.CENTER,
                             ),
